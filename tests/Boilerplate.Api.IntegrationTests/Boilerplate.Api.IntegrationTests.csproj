@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Every public endpoint through the real ASP.NET Core pipeline (WebApplicationFactory<Program>). -->
+  <Import Project="..\TestInfrastructure\TestInfrastructure.props" />
+
+</Project>

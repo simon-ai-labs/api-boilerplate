@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The rules of AGENTS.md, checked against the syntax trees of the repository: most of them are
+    about how source is written (a try in a service, a using outside GlobalUsings.cs), not about
+    what it compiles to. The project reference only makes the suite rebuild with the API.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <ProjectReference Include="..\..\src\Boilerplate.Api\Boilerplate.Api.csproj" />
+  </ItemGroup>
+
+</Project>

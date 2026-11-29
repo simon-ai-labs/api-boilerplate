@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "SIMON AI LABS",
+  "classifications": [
+    "Web",
+    "WebAPI",
+    "MCP"
+  ],
+  "identity": "SimonAiLabs.Api.Boilerplate",
+  "name": "SIMON AI LABS product API",
+  "shortName": "saie-api",
+  "description": "ASP.NET Core 10 product API with X-API-Key auth through platform-service-api, MCP at /mcp, Scalar at /docs, unit, integration, end-to-end and architecture tests, CI and Dockerfile.",
+  "sourceName": "Boilerplate",
+  "preferNameDirectory": true,
+  "tags": {
+    "language": "C#",
+    "type": "solution"
+  },
+  "sources": [
+    {
+      "exclude": [
+        ".git/**",
+        ".template.config/**",
+        "**/bin/**",
+        "**/obj/**",
+        "TestResults/**",
+        "coverage/**"
+      ]
+    }
+  ],
+  "postActions": []
+}

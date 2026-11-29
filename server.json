@@ -1,0 +1,26 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.simon-ai-labs/boilerplate-api",
+  "title": "Boilerplate API",
+  "description": "Sample SIMON AI LABS product API: German VAT calculation over REST and MCP.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/simon-ai-labs/boilerplate-api",
+    "source": "github"
+  },
+  "websiteUrl": "https://www.simon-ai-enterprise.de/labs.html",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://boilerplate-api.simon-ai-enterprise.de/mcp",
+      "headers": [
+        {
+          "name": "X-API-Key",
+          "description": "API key from the SIMON AI LABS customer portal (https://www.simon-ai-enterprise.de/portal).",
+          "isRequired": true,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

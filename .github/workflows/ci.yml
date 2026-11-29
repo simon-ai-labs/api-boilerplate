@@ -1,0 +1,80 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [ "main" ]
+  push:
+    branches: [ "main" ]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  # nuget.config reads these for the SIMON AI LABS feed (SimonAiLabs.Platform.Access).
+  GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+  GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  DOTNET_NOLOGO: "true"
+  DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+
+jobs:
+  test:
+    name: Build and test
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # CI=true: locked restore against packages.lock.json, NuGet audit as errors.
+      - run: dotnet restore Boilerplate.slnx
+      - run: dotnet build Boilerplate.slnx --configuration Release --no-restore
+
+      # Fast feedback first: the rules, then the cheap suites, then the hosted ones.
+      - name: Architecture tests
+        run: dotnet test tests/Boilerplate.Api.ArchitectureTests --configuration Release --no-build
+      - name: Unit tests
+        run: dotnet test tests/Boilerplate.Api.UnitTests --configuration Release --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" --results-directory TestResults/unit
+      - name: Integration tests (WebApplicationFactory)
+        run: dotnet test tests/Boilerplate.Api.IntegrationTests --configuration Release --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" --results-directory TestResults/integration
+      - name: End-to-end tests (Kestrel + MCP client)
+        run: dotnet test tests/Boilerplate.Api.EndToEndTests --configuration Release --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" --results-directory TestResults/e2e
+
+      # AGENTS.md section 9: at least 90 % line coverage, the two error boundaries at 100 %.
+      - name: Coverage gate
+        run: python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddleware.cs Middleware/McpToolErrorFilter.cs
+
+  docker:
+    name: Container image
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the production image
+        env:
+          DOCKER_BUILDKIT: "1"
+        run: docker build --secret id=github_packages_token,env=GITHUB_PACKAGES_TOKEN --target final -t boilerplate-api:ci .
+      - name: Smoke test the image
+        run: |
+          set -euo pipefail
+          # Keys off for the smoke test only: there is no platform in CI.
+          docker run -d --name api -p 8080:8080 -e PlatformAccess__Enabled=false boilerplate-api:ci
+          for attempt in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:8080/health/live >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:8080/health/ready
+          curl -fsS http://127.0.0.1:8080/openapi/v1.json >/dev/null
+          curl -fsS -X POST http://127.0.0.1:8080/v1/vat/calculations -H 'content-type: application/json' -d '{"netAmount":100,"ratePercent":19}'
+          docker rm -f api

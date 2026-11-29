@@ -1,0 +1,13 @@
+<Project>
+
+  <!--
+    Imported by the test projects that host the application (integration and end-to-end): the
+    factory and the platform double are the same for both, so they exist once.
+  -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.Mvc.Testing" />
+    <ProjectReference Include="$(MSBuildThisFileDirectory)../../src/Boilerplate.Api/Boilerplate.Api.csproj" />
+    <Compile Include="$(MSBuildThisFileDirectory)*.cs" Link="TestInfrastructure/%(Filename)%(Extension)" />
+  </ItemGroup>
+
+</Project>

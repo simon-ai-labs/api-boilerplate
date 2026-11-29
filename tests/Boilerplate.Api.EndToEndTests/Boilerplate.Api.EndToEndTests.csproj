@@ -1,0 +1,14 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The whole application on a real Kestrel socket (WebApplicationFactory.UseKestrel), driven the
+    way a customer drives it: a plain HttpClient over TCP and the official MCP client SDK over
+    streamable HTTP, with API keys switched on against the platform double.
+  -->
+  <Import Project="..\TestInfrastructure\TestInfrastructure.props" />
+
+  <ItemGroup>
+    <PackageReference Include="ModelContextProtocol" />
+  </ItemGroup>
+
+</Project>
