@@ -33,7 +33,7 @@ public sealed class TestCoverageRules
                     .FirstOrDefault() ?? string.Empty;
                 return file.Nodes<AttributeSyntax>()
                     .Where(static attribute => attribute.Name.ToString().StartsWith("Http", StringComparison.Ordinal))
-                    .Select(attribute => "/" + prefix + "/" + Literal(attribute));
+                    .Select(attribute => ("/" + prefix + "/" + Literal(attribute)).TrimEnd('/'));
             })
             .Where(route => !integration.Contains(route, StringComparison.Ordinal))];
 

@@ -49,9 +49,9 @@ jobs:
       - name: End-to-end tests (Kestrel + MCP client)
         run: dotnet test tests/Boilerplate.Api.EndToEndTests --configuration Release --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" --results-directory TestResults/e2e
 
-      # AGENTS.md section 9: at least 90 % line coverage, the two error boundaries at 100 %.
+      # AGENTS.md section 9: at least 90 % line coverage, the error boundaries and the MCP grant filter at 100 %.
       - name: Coverage gate
-        run: python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddleware.cs Middleware/McpToolErrorFilter.cs
+        run: python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddleware.cs Middleware/McpToolErrorFilter.cs Middleware/McpPlatformAccessFilter.cs
 
   docker:
     name: Container image

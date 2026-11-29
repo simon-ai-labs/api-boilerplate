@@ -8,6 +8,7 @@ global using System.Threading;
 global using System.Threading.Tasks;
 
 global using Boilerplate.Api.Controllers;
+global using Boilerplate.Api.Domain;
 global using Boilerplate.Api.Domain.Exceptions;
 global using Boilerplate.Api.Dtos;
 global using Boilerplate.Api.Interfaces;
@@ -16,6 +17,7 @@ global using Boilerplate.Api.Services;
 
 global using Microsoft.AspNetCore.Http;
 global using Microsoft.AspNetCore.Http.Features;
+global using Microsoft.AspNetCore.Routing;
 global using Microsoft.AspNetCore.Mvc;
 global using Microsoft.Extensions.Logging;
 global using Microsoft.Extensions.Logging.Abstractions;

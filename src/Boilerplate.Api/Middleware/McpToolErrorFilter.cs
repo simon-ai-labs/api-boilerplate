@@ -2,8 +2,9 @@ namespace Boilerplate.Api.Middleware;
 
 /// <summary>
 /// What <see cref="GlobalExceptionMiddleware"/> is for REST, this filter is for MCP tool calls: a
-/// <see cref="BoilerplateException"/> thrown by a tool becomes a tool result with
-/// <c>isError: true</c> and the caller-safe message, instead of the SDK's generic error text.
+/// <see cref="BoilerplateException"/> or <see cref="PlatformAccessException"/> thrown by a tool or by
+/// <see cref="McpPlatformAccessFilter"/> becomes a tool result with <c>isError: true</c> and the
+/// caller-safe message, instead of the SDK's generic error text.
 /// </summary>
 /// <remarks>
 /// The <c>/mcp</c> request itself still answers <c>200</c>, so the filter also records the real
@@ -29,17 +30,26 @@ public static class McpToolErrorFilter
             }
             catch (BoilerplateException exception)
             {
-                if (context.Services?.GetService<IHttpContextAccessor>()?.HttpContext is HttpContext http)
-                {
-                    http.Items[PlatformAccessDefaults.FailureStatusItem] = exception.StatusCode;
-                }
-
-                return new CallToolResult
-                {
-                    IsError = true,
-                    Content = [new TextContentBlock { Text = exception.Message }],
-                };
+                return Fail(context, exception.StatusCode, exception.Message);
             }
+            catch (PlatformAccessException exception)
+            {
+                return Fail(context, exception.StatusCode, exception.Message);
+            }
+        };
+    }
+
+    private static CallToolResult Fail(MessageContext context, int status, string message)
+    {
+        if (context.Services?.GetService<IHttpContextAccessor>()?.HttpContext is HttpContext http)
+        {
+            http.Items[PlatformAccessDefaults.FailureStatusItem] = status;
+        }
+
+        return new CallToolResult
+        {
+            IsError = true,
+            Content = [new TextContentBlock { Text = message }],
         };
     }
 }

@@ -15,10 +15,10 @@ without a clear technical reason (`ArchitectureTests/LayoutRules`).
 | `Configuration/` | Options classes, the `IServiceCollection` registration (`BoilerplateServiceCollectionExtensions`), the pipeline (`BoilerplateApplicationExtensions`) and OpenAPI transformers. |
 | `Controllers/` | Thin REST controllers and the MCP tool classes (a tool class is a controller in another transport). |
 | `Dtos/` | Request and response models of the public contract only. |
-| `Domain/` | Internal types. `Domain/Exceptions/` holds the exceptions the central middleware maps. `Domain/Entities/` and `Persistence/` join only together with persistence (section 4). |
+| `Domain/` | Internal types, among them `BoilerplateGrants`, the grants the product sells. `Domain/Exceptions/` holds the exceptions the central middleware maps. `Domain/Entities/` and `Persistence/` join only together with persistence (section 4). |
 | `Interfaces/` | Every service interface. |
 | `Services/` | Every service implementation, named `<Concern>Service`. |
-| `Middleware/` | `GlobalExceptionMiddleware`, `McpToolErrorFilter` and other pipeline components. |
+| `Middleware/` | `GlobalExceptionMiddleware`, `McpToolErrorFilter`, `McpPlatformAccessFilter`, `BoilerplateUsageClassifier` and other pipeline components. |
 
 Every handwritten C# file contains **exactly one type declaration**, and the file name matches the
 type name. No aggregate files such as `Dtos.cs` or `Services.cs`, no additional named types hidden
@@ -54,7 +54,9 @@ real disposable instance (test container or emulator), never an in-memory substi
 
 ## 5. Exception Handling
 `try`, `catch` and `finally` are forbidden everywhere except in the two central boundaries:
-`GlobalExceptionMiddleware` for HTTP and `McpToolErrorFilter` for MCP tool calls
+`GlobalExceptionMiddleware` for HTTP and `McpToolErrorFilter` for MCP tool calls (which turns a
+`BoilerplateException` or `PlatformAccessException` into a tool error and records its status, so a
+failed call is not billed)
 (`ExceptionHandlingRules`). All failures flow there. The middleware owns status mapping,
 `ProblemDetails` (`application/problem+json`, `type` = `urn:boilerplate:problem:<code>`), the
 trace ID and the single log entry. No local catch-and-log, catch-and-rethrow or silent fallback.
@@ -71,7 +73,15 @@ Error responses never expose stack traces, inner exception messages or internal 
 API keys, per-tenant limits and usage metering come exclusively from the shared package
 `SimonAiLabs.Platform.Access`: `X-API-Key`, checked against `platform-service-api`, the same in
 every product. Do not add service-specific authentication, key checks, platform clients or usage
-counters. A behaviour the package lacks is a change to the package, not a workaround here. The
+counters. A behaviour the package lacks is a change to the package, not a workaround here.
+
+What a product decides itself is fixed in three places and nowhere else: which calls are billed
+and under which name (`BoilerplateUsageClassifier`: the `[EndpointName]` of a REST call, a
+successful MCP tool call as `mcp-tool-call`), which grants it sells (`BoilerplateGrants`), and which
+endpoint or tool needs which grant (`[RequirePlatformGrant]` on the controller or the MCP tool class;
+`McpPlatformAccessFilter` applies it to `tools/list` and `tools/call`, because every tool shares the
+one `/mcp` endpoint). Every route under `/v1` and every MCP tool that does business work carries a
+grant. Product code reads the tenant only through `HttpContext.GetPlatformAccess()`. The
 shipped configuration has keys **on** (`PlatformAccess:Enabled=true`); without the platform's
 internal key the service refuses to start instead of running open. Only
 `appsettings.Development.json` switches keys off.
@@ -106,8 +116,8 @@ the repository with Roslyn. A rule that can be checked gets a test there in the 
 introduces it.
 
 Handwritten production code requires **at least 90 % line coverage**, merged over the unit,
-integration and end-to-end suites by `scripts/coverage-gate.py`. `GlobalExceptionMiddleware` and
-`McpToolErrorFilter` stay at **100 %**: an untested error path is only discovered by the request
+integration and end-to-end suites by `scripts/coverage-gate.py`. `GlobalExceptionMiddleware`,
+`McpToolErrorFilter` and `McpPlatformAccessFilter` stay at **100 %**: an untested error path is only discovered by the request
 that needed it. Generated code may be excluded only with `[ExcludeFromCodeCoverage(Justification = …)]`.
 
 ## 10. Staged Verification

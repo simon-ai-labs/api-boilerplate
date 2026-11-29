@@ -90,6 +90,22 @@ public sealed class CustomerJourneyTests : IClassFixture<RunningApi>
     }
 
     [Fact]
+    public async Task The_key_tells_its_tenant_and_grants_and_a_key_without_the_grant_sees_no_tools()
+    {
+        using HttpClient client = this.api.CreateClient(FakePlatform.ValidKey);
+        JsonObject access = (await client.GetFromJsonAsync<JsonObject>(new Uri("/v1/access", UriKind.Relative)))!;
+        Assert.Equal(FakePlatform.Tenant, access["tenantId"]!.GetValue<Guid>());
+        Assert.Equal("[\"vat\"]", access["grants"]!.ToJsonString());
+
+        using HttpClient ungranted = this.api.CreateClient(FakePlatform.UngrantedKey);
+        using HttpResponseMessage refused = await ungranted.GetAsync(new Uri("/v1/vat/rates", UriKind.Relative));
+        Assert.Equal(HttpStatusCode.Forbidden, refused.StatusCode);
+
+        await using McpClient mcp = await this.api.ConnectMcpAsync(FakePlatform.UngrantedKey);
+        Assert.Empty(await mcp.ListToolsAsync());
+    }
+
+    [Fact]
     public async Task The_MCP_client_cannot_connect_with_a_revoked_key()
     {
         await Assert.ThrowsAnyAsync<Exception>(() => this.api.ConnectMcpAsync(FakePlatform.RevokedKey));

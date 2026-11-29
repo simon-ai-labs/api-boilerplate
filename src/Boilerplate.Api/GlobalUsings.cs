@@ -14,6 +14,7 @@ global using System.Threading.Tasks;
 
 global using Boilerplate.Api.Configuration;
 global using Boilerplate.Api.Controllers;
+global using Boilerplate.Api.Domain;
 global using Boilerplate.Api.Domain.Exceptions;
 global using Boilerplate.Api.Dtos;
 global using Boilerplate.Api.Interfaces;
@@ -31,6 +32,7 @@ global using Microsoft.Extensions.Configuration;
 global using Microsoft.Extensions.DependencyInjection;
 global using Microsoft.Extensions.Hosting;
 global using Microsoft.Extensions.Logging;
+global using Microsoft.Extensions.Options;
 global using Microsoft.OpenApi;
 
 global using ModelContextProtocol.Protocol;
