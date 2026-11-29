@@ -9,7 +9,9 @@ must stay fully covered is not.
 """
 import pathlib
 import sys
-import xml.etree.ElementTree as ET
+# The reports are written by coverlet in the same CI job, never supplied from outside, and the
+# standard parser expands no external entities; defusedxml would add a dependency for nothing.
+import xml.etree.ElementTree as ET  # nosemgrep: python.lang.security.use-defused-xml.use-defused-xml
 
 
 def main() -> int:
@@ -25,7 +27,8 @@ def main() -> int:
 
     lines: dict[tuple[str, int], bool] = {}
     for report in reports:
-        for cls in ET.parse(report).getroot().iter("class"):
+        root = ET.parse(report).getroot()  # nosemgrep: python.lang.security.use-defused-xml-parse.use-defused-xml-parse
+        for cls in root.iter("class"):
             name = cls.get("filename", "").replace("\\", "/")
             for line in cls.iter("line"):
                 key = (name, int(line.get("number")))

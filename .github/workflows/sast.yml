@@ -1,0 +1,63 @@
+name: SAST
+
+# Every PR on main, weekly on main for rules that changed since, and on demand.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '23 3 * * 1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SEMGREP_IMAGE: semgrep/semgrep@sha256:32e459968daabe7ab86968184a29109b9564aa00392401156f9788452b42786b
+
+jobs:
+  semgrep:
+    name: SAST / Semgrep
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Handwritten production code, scripts, the Dockerfile and the workflows. Tests are left out:
+      # they hold fake keys and deliberately malformed requests by design. A finding that is not a
+      # defect is suppressed at its line with `nosemgrep: <rule>` and a comment that says why.
+      - name: Analyze C#, Python, Dockerfile and workflows
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/results:/results" \
+            --workdir /src "$SEMGREP_IMAGE" \
+            semgrep scan --config p/security-audit --config p/csharp --config p/python \
+            --config p/dockerfile --config p/github-actions --error --metrics off \
+            --exclude tests --exclude '**/bin' --exclude '**/obj' \
+            --sarif --output /results/semgrep.sarif .
+
+      - name: Summarize findings
+        if: ${{ !cancelled() }}
+        shell: python3 {0}
+        run: |
+          import json, os
+          from pathlib import Path
+          runs = json.loads((Path(os.environ["RUNNER_TEMP"]) / "results" / "semgrep.sarif").read_text())["runs"]
+          findings = [result for run in runs for result in run.get("results", [])]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Semgrep: {len(findings)} findings\n\n")
+              if findings:
+                  summary.write("| Rule | Location |\n|---|---|\n")
+              for result in findings:
+                  location = result["locations"][0]["physicalLocation"]
+                  line = location.get("region", {}).get("startLine", "?")
+                  where = f'{location["artifactLocation"]["uri"]}:{line}'
+                  summary.write(f'| {result["ruleId"]} | {where} |\n')
+                  print(f'{result["ruleId"]} {where}: {result["message"]["text"].splitlines()[0]}')

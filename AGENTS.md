@@ -125,11 +125,14 @@ Verify in two ordered stages. **Fast gate:** the new tests and the directly affe
 (`dotnet test --filter`), widened to the shared tests when the change touches `Program.cs`,
 `Configuration/`, `Middleware/`, `GlobalUsings.cs` or `tests/TestInfrastructure`. Fix locally
 before starting a full run. **Full gate:** build, all four suites, coverage gate and the container
-image — exactly what CI runs. A green fast gate is never evidence for the whole repository.
+image — exactly what CI runs — plus the three security workflows on the pull request. A security
+finding is fixed, not silenced; a proven false positive is suppressed where it occurs with the
+reason next to it (`nosemgrep`, `REVIEWED` in `sca.yml`), never by narrowing what a scan sees. A green fast gate is never evidence for the whole repository.
 
 ## 11. Definition of Done and Pull Requests
 A change is complete only when `dotnet build` (warnings are errors), all four test suites, the
-coverage gate and the container build pass, and `README.md` describes what is now true. No test may
+coverage gate, the container build and the security scans (SAST `sast.yml`, SCA `sca.yml`, DAST
+`dast.yml`) pass, and `README.md` describes what is now true. No test may
 silently switch to a mock or a weaker substitute when the infrastructure it requires is missing.
 
 Pull requests created by an agent start as Draft while incomplete, are marked Ready for Review once

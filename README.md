@@ -15,6 +15,7 @@ den man durch die eigene Fachlogik ersetzt. Regeln für Code und Agenten stehen 
 | Health | `/health/live`, `/health/ready` |
 | Tests | Unit, Integration (`WebApplicationFactory`), End-to-End (echter Kestrel-Port + MCP-Client-SDK), Architektur (Roslyn) |
 | Qualität | Warnings als Fehler, Analyzer, NuGet-Audit, Lock-Files, Coverage-Gate ≥ 90 % (Fehlergrenzen 100 %) |
+| Security | SAST (Semgrep), SCA (Trivy: NuGet-Graph, Lizenzen, Image), DAST (OWASP ZAP gegen das laufende Image) |
 | Betrieb | `Dockerfile` (non-root, Digest-gepinnt), GitHub-Actions-CI, `server.json` für die MCP Registry |
 
 ## Schnellstart
@@ -152,6 +153,27 @@ python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddle
 und macht einen Smoke-Test. In CI gilt `CI=true`: Restore gegen die Lock-Files, NuGet-Audit als
 Fehler. Nach einer Paketänderung die Lock-Files lokal mit `dotnet restore` erneuern und mit
 committen.
+
+## Security-Scans
+
+Drei Workflows laufen bei jedem PR auf `main`, montags um 03:23 UTC auf `main` (für neue Regeln und
+CVEs) und auf Knopfdruck. Befunde stehen im Job-Log und in der Job-Summary.
+
+| Workflow | Werkzeug | Prüft | Schlägt fehl bei |
+|---|---|---|---|
+| `sast.yml` | Semgrep (`p/security-audit`, `p/csharp`, `p/python`, `p/dockerfile`, `p/github-actions`) | handgeschriebener Code, Skripte, Dockerfile, Workflows | jedem Befund |
+| `sca.yml` | Trivy | NuGet-Graph aus den Lock-Files, Lizenzen aller Pakete, OS- und .NET-Pakete des Production-Images | HIGH/CRITICAL-CVE, nicht erlaubter oder fehlender Lizenz |
+| `dast.yml` | OWASP ZAP | das Production-Image in einem internen Docker-Netz, aktiver Scan aller Routen aus `/openapi/v1.json` | Medium/High-Alert oder unvollständigem Scan |
+
+Zusätzlich bricht jeder Restore bei einer bekannten NuGet-Schwachstelle ab (NuGet-Audit,
+`Directory.Build.props`).
+
+- **Falsch-Positive:** Ein Semgrep-Befund, der kein Fehler ist, wird an seiner Zeile mit
+  `nosemgrep: <regel>` und einer Begründung unterdrückt.
+- **Pakete ohne Lizenzangabe:** Sie kommen nach Prüfung von Hand mit Begründung in `REVIEWED` in
+  `sca.yml`.
+- **DAST ohne Keys:** ZAP scannt mit `PlatformAccess:Enabled=false`, sonst endete jede Anfrage
+  mit 401 vor dem Code. Die Key-Prüfung selbst testen das Paket und die Integrationstests.
 
 ## Container
 
