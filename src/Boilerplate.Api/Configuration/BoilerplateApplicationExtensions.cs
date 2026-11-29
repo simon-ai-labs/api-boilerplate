@@ -16,7 +16,9 @@ public static class BoilerplateApplicationExtensions
     {
         ArgumentNullException.ThrowIfNull(application);
 
-        // 1. The error boundary wraps everything, including the key check.
+        // 1. Security headers on every response, then the error boundary around everything else,
+        //    the key check included.
+        application.UseMiddleware<SecurityHeadersMiddleware>();
         application.UseMiddleware<GlobalExceptionMiddleware>();
 
         // 2. Routing, then the key check (the usage classifier reads endpoint metadata), then the
