@@ -8,6 +8,7 @@ namespace Boilerplate.Api.Controllers;
 [Route("v1/vat")]
 [Produces("application/json")]
 [Tags("VAT")]
+[RequirePlatformGrant(BoilerplateGrants.Vat)]
 public sealed class VatController : ControllerBase
 {
     private readonly IVatService service;
@@ -26,6 +27,7 @@ public sealed class VatController : ControllerBase
     [EndpointName("ListVatRates")]
     [ProducesResponseType<VatRatesResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden, "application/problem+json")]
     public ActionResult<VatRatesResponse> ListRates() => this.service.ListRates();
 
     /// <summary>Calculates VAT and gross amount for a net amount.</summary>
@@ -37,6 +39,7 @@ public sealed class VatController : ControllerBase
     [ProducesResponseType<VatCalculationResponse>(StatusCodes.Status200OK)]
     [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized, "application/problem+json")]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden, "application/problem+json")]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status429TooManyRequests, "application/problem+json")]
     public ActionResult<VatCalculationResponse> Calculate([FromBody] VatCalculationRequest request) =>
         this.service.Calculate(request);

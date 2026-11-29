@@ -19,6 +19,7 @@ public static class BoilerplateServiceCollectionExtensions
 
         // Slices: one line per service interface.
         services.AddSingleton<IVatService, VatService>();
+        services.AddSingleton<IAccessService, AccessService>();
 
         services.AddOpenApi(static options => options.AddDocumentTransformer<ApiKeyOpenApiTransformer>());
 
@@ -27,9 +28,15 @@ public static class BoilerplateServiceCollectionExtensions
         services.AddMcpServer()
             .WithHttpTransport(static options => options.Stateless = true)
             .WithTools([typeof(BoilerplateMcpTools)])
-            .WithRequestFilters(static filters => filters.AddCallToolFilter(McpToolErrorFilter.Create));
+            .WithRequestFilters(static filters => filters
+                .AddListToolsFilter(McpPlatformAccessFilter.ListTools)
+                .AddCallToolFilter(McpToolErrorFilter.Create)
+                .AddCallToolFilter(McpPlatformAccessFilter.CallTool));
 
-        // X-API-Key checked against platform-service-api, per-tenant limits, central usage metering.
+        // SimonAiLabs.Platform.Access: X-API-Key checked against platform-service-api, per-tenant
+        // limits, grants and central usage metering. This product decides only what is billed
+        // (BoilerplateUsageClassifier); registered first, so the package keeps it.
+        services.AddSingleton<IPlatformUsageClassifier, BoilerplateUsageClassifier>();
         services.AddPlatformAccess(configuration);
 
         return services;

@@ -1,0 +1,141 @@
+name: DAST
+
+# Every PR on main, weekly on main for ZAP rules that changed since, and on demand.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '23 3 * * 1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  ZAP_IMAGE: ghcr.io/zaproxy/zaproxy@sha256:781a2bdaea47324e7bab583e2263f21d257b0aee61ed51521a5be45f5f5081ef
+  TARGET: http://boilerplate-api:8080
+  MAX_SCAN_MINUTES: '20'
+
+# The production image, on an internal Docker network without internet, attacked by an OWASP ZAP
+# active scan driven by the published OpenAPI document. API keys are off for the scan: with keys on
+# every route answers 401 before it reaches the code under test, and the key check itself belongs
+# to the package and its tests. The job fails on any Medium or High alert and on an incomplete scan.
+jobs:
+  zap:
+    name: DAST / ZAP API scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      NETWORK: boilerplate-dast
+      CONTAINER: boilerplate-dast
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build production image
+        env:
+          GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker build --progress=plain --target final \
+            --secret id=github_packages_token,env=GITHUB_PACKAGES_TOKEN \
+            --build-arg GITHUB_PACKAGES_USER \
+            -t boilerplate-api:dast .
+
+      - name: Start the API on an internal network
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/zap" && chmod 0777 "$RUNNER_TEMP/zap"
+          docker network create --internal "$NETWORK"
+          docker run --detach --name "$CONTAINER" --network "$NETWORK" --network-alias boilerplate-api \
+            -e PlatformAccess__Enabled=false boilerplate-api:dast
+
+      - name: Wait for readiness and write the scan plan
+        run: |
+          docker run --rm -i --network "$NETWORK" -v "$RUNNER_TEMP/zap:/zap/wrk:rw" -e TARGET -e MAX_SCAN_MINUTES \
+            --entrypoint python3 "$ZAP_IMAGE" - <<'PY'
+          import json, os, time, urllib.error, urllib.request
+          from pathlib import Path
+          target = os.environ["TARGET"]
+          deadline, last = time.monotonic() + 120, "no answer"
+          while True:
+              try:
+                  with urllib.request.urlopen(target + "/health/ready", timeout=10) as response:
+                      if response.status == 200:
+                          break
+              except (urllib.error.URLError, OSError) as error:
+                  last = error
+              if time.monotonic() > deadline:
+                  raise SystemExit(f"API not ready after 120 s: {last}")
+              time.sleep(2)
+
+          with urllib.request.urlopen(target + "/openapi/v1.json", timeout=60) as response:
+              document = json.load(response)
+          assert document.get("paths"), "OpenAPI v1 contains no paths"
+          # The document advertises the host Kestrel saw; ZAP must attack the container instead.
+          document["servers"] = [{"url": target}]
+          Path("/zap/wrk/openapi.json").write_text(json.dumps(document))
+          print(f"Ready; {len(document['paths'])} paths: {sorted(document['paths'])}")
+
+          context = "boilerplate"
+          plan = {
+              "env": {
+                  "contexts": [{"name": context, "urls": [target]}],
+                  "parameters": {"failOnError": False, "failOnWarning": False, "progressToStdout": True},
+              },
+              "jobs": [
+                  {"type": "openapi", "parameters": {"apiFile": "/zap/wrk/openapi.json", "targetUrl": target, "context": context}},
+                  {"type": "passiveScan-wait", "parameters": {"maxDuration": 5}},
+                  {"type": "activeScan", "parameters": {
+                      "context": context, "maxScanDurationInMins": int(os.environ["MAX_SCAN_MINUTES"])}},
+                  {"type": "passiveScan-wait", "parameters": {"maxDuration": 5}},
+                  {"type": "report", "parameters": {
+                      "template": "traditional-json", "reportDir": "/zap/wrk", "reportFile": "zap.json"}},
+              ],
+          }
+          Path("/zap/wrk/plan.yaml").write_text(json.dumps(plan, indent=1))
+          PY
+
+      - name: Active API scan
+        run: |
+          docker run --rm --network "$NETWORK" -v "$RUNNER_TEMP/zap:/zap/wrk:rw" "$ZAP_IMAGE" \
+            zap.sh -cmd -autorun /zap/wrk/plan.yaml 2>&1 | tee "$RUNNER_TEMP/zap/zap.log" || true
+
+      - name: Fail on an incomplete scan and on Medium/High alerts
+        shell: python3 {0}
+        run: |
+          import json, os, re, sys
+          from pathlib import Path
+          results = Path(os.environ["RUNNER_TEMP"]) / "zap"
+          log = (results / "zap.log").read_text()
+          assert re.search(r"Job openapi added [1-9]\d* URLs", log), "ZAP imported no URL from the OpenAPI document"
+          assert "Job activeScan finished" in log, "The active scan did not finish"
+          report = json.loads((results / "zap.json").read_text())
+          alerts = [alert for site in report.get("site", []) for alert in site.get("alerts", [])]
+          assert report.get("site"), "ZAP did not scan any site"
+          blocking = [alert for alert in alerts if int(alert["riskcode"]) >= 2]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### ZAP: {len(alerts)} alerts, {len(blocking)} Medium/High\n\n")
+              if alerts:
+                  summary.write("| Plugin | Alert | Risk | Instances |\n|---|---|---|---|\n")
+              for alert in sorted(alerts, key=lambda alert: -int(alert["riskcode"])):
+                  summary.write(f'| {alert["pluginid"]} | {alert["name"]} | {alert["riskdesc"]} '
+                                f'| {len(alert.get("instances", []))} |\n')
+          for alert in alerts:
+              print(f'{alert["pluginid"]}: {alert["name"]} ({alert["riskdesc"]})')
+              if int(alert["riskcode"]) >= 2:
+                  for instance in alert.get("instances", [])[:10]:
+                      print(f'  {instance.get("method", "")} {instance.get("uri", "")} '
+                            f'param={instance.get("param", "")!r} evidence={instance.get("evidence", "")[:200]!r}')
+          print(f"ZAP: {len(alerts)} alerts, {len(blocking)} Medium/High")
+          sys.exit(1 if blocking else 0)
+
+      - name: Show the API log
+        if: failure()
+        run: docker logs --tail 300 "$CONTAINER" 2>&1 || true

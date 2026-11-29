@@ -16,9 +16,6 @@ permissions:
   packages: read
 
 env:
-  # nuget.config reads these for the SIMON AI LABS feed (SimonAiLabs.Platform.Access).
-  GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
-  GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
   DOTNET_NOLOGO: "true"
   DOTNET_CLI_TELEMETRY_OPTOUT: "true"
 
@@ -36,7 +33,13 @@ jobs:
           global-json-file: global.json
 
       # CI=true: locked restore against packages.lock.json, NuGet audit as errors.
-      - run: dotnet restore Boilerplate.slnx
+      # nuget.config reads the token for the SIMON AI LABS feed (SimonAiLabs.Platform.Access);
+      # only the steps that restore get it.
+      - name: Restore
+        run: dotnet restore Boilerplate.slnx
+        env:
+          GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       - run: dotnet build Boilerplate.slnx --configuration Release --no-restore
 
       # Fast feedback first: the rules, then the cheap suites, then the hosted ones.
@@ -49,9 +52,9 @@ jobs:
       - name: End-to-end tests (Kestrel + MCP client)
         run: dotnet test tests/Boilerplate.Api.EndToEndTests --configuration Release --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" --results-directory TestResults/e2e
 
-      # AGENTS.md section 9: at least 90 % line coverage, the two error boundaries at 100 %.
+      # AGENTS.md section 9: at least 90 % line coverage, the error boundaries and the MCP grant filter at 100 %.
       - name: Coverage gate
-        run: python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddleware.cs Middleware/McpToolErrorFilter.cs
+        run: python3 scripts/coverage-gate.py TestResults 90 Middleware/GlobalExceptionMiddleware.cs Middleware/McpToolErrorFilter.cs Middleware/McpPlatformAccessFilter.cs
 
   docker:
     name: Container image
@@ -64,6 +67,7 @@ jobs:
       - name: Build the production image
         env:
           DOCKER_BUILDKIT: "1"
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: docker build --secret id=github_packages_token,env=GITHUB_PACKAGES_TOKEN --target final -t boilerplate-api:ci .
       - name: Smoke test the image
         run: |

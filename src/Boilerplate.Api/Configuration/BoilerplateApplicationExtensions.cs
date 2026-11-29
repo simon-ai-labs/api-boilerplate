@@ -16,12 +16,16 @@ public static class BoilerplateApplicationExtensions
     {
         ArgumentNullException.ThrowIfNull(application);
 
-        // 1. The error boundary wraps everything, including the key check.
+        // 1. Security headers on every response, then the error boundary around everything else,
+        //    the key check included.
+        application.UseMiddleware<SecurityHeadersMiddleware>();
         application.UseMiddleware<GlobalExceptionMiddleware>();
 
-        // 2. Routing, then the key check: the usage classifier may read endpoint metadata.
+        // 2. Routing, then the key check (the usage classifier reads endpoint metadata), then the
+        //    grants of [RequirePlatformGrant] endpoints.
         application.UseRouting();
         application.UsePlatformAccess();
+        application.UsePlatformGrants();
 
         // 3. Endpoints.
         application.MapControllers();
@@ -40,7 +44,13 @@ public static class BoilerplateApplicationExtensions
             options.AddPreferredSecuritySchemes(PlatformAccessDefaults.SecuritySchemeName);
         });
 
-        application.MapGet("/", static () => Results.Redirect(DocumentationRoute)).ExcludeFromDescription();
+        // Google Cloud Marketplace signup/login forwarding to the platform; maps nothing unless
+        // PlatformAccess:Marketplace:Enabled. With RedirectRoot it owns "/" instead of the docs.
+        application.MapPlatformMarketplace();
+        if (!application.Services.GetRequiredService<IOptions<PlatformAccessOptions>>().Value.Marketplace.RedirectRoot)
+        {
+            application.MapGet("/", static () => Results.Redirect(DocumentationRoute)).ExcludeFromDescription();
+        }
 
         return application;
     }

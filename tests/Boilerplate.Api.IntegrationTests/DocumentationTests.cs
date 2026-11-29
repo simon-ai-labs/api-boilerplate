@@ -28,7 +28,7 @@ public sealed class DocumentationTests : IClassFixture<BoilerplateApiFactory>
         JsonObject document = (await client.GetFromJsonAsync<JsonObject>(new Uri("/openapi/v1.json", UriKind.Relative)))!;
 
         JsonObject paths = document["paths"]!.AsObject();
-        Assert.Equal(["/v1/vat/calculations", "/v1/vat/rates"], paths.Select(static path => path.Key).Order(StringComparer.Ordinal));
+        Assert.Equal(["/v1/access", "/v1/vat/calculations", "/v1/vat/rates"], paths.Select(static path => path.Key).Order(StringComparer.Ordinal));
         Assert.Equal("CalculateVat", paths["/v1/vat/calculations"]!["post"]!["operationId"]!.GetValue<string>());
         Assert.False(string.IsNullOrWhiteSpace(paths["/v1/vat/calculations"]!["post"]!["summary"]!.GetValue<string>()));
     }

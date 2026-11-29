@@ -10,6 +10,12 @@ public sealed class FakePlatform : HttpMessageHandler
     /// <summary>A key the platform accepts.</summary>
     public const string ValidKey = "saie_live_valid";
 
+    /// <summary>An active key of the same tenant whose plan includes no grant.</summary>
+    public const string UngrantedKey = "saie_live_ungranted";
+
+    /// <summary>The offer every active key belongs to.</summary>
+    public const string Offer = "boilerplate-cloud";
+
     /// <summary>A key the platform knows but reports as inactive.</summary>
     public const string RevokedKey = "saie_live_revoked";
 
@@ -66,9 +72,12 @@ public sealed class FakePlatform : HttpMessageHandler
             return new HttpResponseMessage(this.Status);
         }
 
-        PlatformIntrospection answer = key == ValidKey
-            ? new PlatformIntrospection(true, Tenant, product, "boilerplate-cloud", 1000, null, [])
-            : new PlatformIntrospection(false, null, null, null, null, null);
+        PlatformIntrospection answer = key switch
+        {
+            ValidKey => new PlatformIntrospection(true, Tenant, product, Offer, 1000, null, ["vat"]),
+            UngrantedKey => new PlatformIntrospection(true, Tenant, product, Offer, 1000, null, []),
+            _ => new PlatformIntrospection(false, null, null, null, null, null),
+        };
         return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(answer, options: Json) };
     }
 }

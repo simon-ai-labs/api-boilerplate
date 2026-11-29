@@ -3,9 +3,11 @@ namespace Boilerplate.Api.Controllers;
 /// <summary>
 /// The VAT operations as MCP tools at <c>/mcp</c>. A controller in another transport: each tool
 /// binds its arguments and calls the same <see cref="IVatService"/> as <see cref="VatController"/>.
-/// A <see cref="BoilerplateException"/> becomes a tool error in <see cref="McpToolErrorFilter"/>.
+/// A <see cref="BoilerplateException"/> becomes a tool error in <see cref="McpToolErrorFilter"/>; the
+/// grant below is enforced per tool by <see cref="McpPlatformAccessFilter"/>.
 /// </summary>
 [McpServerToolType]
+[RequirePlatformGrant(BoilerplateGrants.Vat)]
 public static class BoilerplateMcpTools
 {
     /// <summary>Lists the supported VAT rates.</summary>

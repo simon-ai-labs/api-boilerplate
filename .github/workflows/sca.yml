@@ -1,0 +1,220 @@
+name: SCA
+
+# Every PR on main, weekly on main for CVEs published since, and on demand.
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [ "main" ]
+  schedule:
+    - cron: '23 3 * * 1'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+  packages: read
+
+env:
+  TRIVY_IMAGE: aquasec/trivy@sha256:62b1e65e8869bc4b4c6aa4fa2b21595256c7c2f6018a9d9ad61caf87187c1969
+
+# NuGet audit already fails every restore on a known advisory (Directory.Build.props). These jobs
+# add what it does not cover: a second vulnerability database, third-party licenses and the
+# operating system packages of the shipped image.
+jobs:
+  dependencies:
+    name: SCA / Trivy NuGet graph
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every project commits packages.lock.json and CI restores in locked mode, so the lock files
+      # are the resolved direct and transitive graph; no restore is needed to read it.
+      - name: Scan the locked NuGet dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$RUNNER_TEMP/results:/results" "$TRIVY_IMAGE" \
+            fs --cache-dir /results/cache --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format json --output /results/dependencies.json /src
+
+      - name: Summarize findings
+        if: ${{ !cancelled() }}
+        shell: python3 {0}
+        run: |
+          import json, os
+          from pathlib import Path
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "results" / "dependencies.json").read_text())
+          rows = sorted({(v["PkgName"], v.get("InstalledVersion", ""), v["VulnerabilityID"], v["Severity"],
+                          v.get("FixedVersion", "")) for r in report.get("Results", [])
+                         for v in r.get("Vulnerabilities") or []})
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### NuGet graph: {len(rows)} HIGH/CRITICAL vulnerabilities\n\n")
+              if rows:
+                  summary.write("| Package | Version | CVE | Severity | Fixed in |\n|---|---|---|---|---|\n")
+              for row in rows:
+                  summary.write("| " + " | ".join(row) + " |\n")
+          for row in rows:
+              print(" | ".join(row))
+
+  # Every package the service builds or ships must carry a license the policy allows; a package
+  # without any license fails instead of passing unseen. Trivy reads NuGet licenses from the
+  # .nuspec files of the restored package cache.
+  licenses:
+    name: SCA / Third-party licenses
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore the complete NuGet graph
+        run: dotnet restore Boilerplate.slnx --locked-mode
+        env:
+          GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Read NuGet licenses from the restored packages
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          packages="${NUGET_PACKAGES:-$HOME/.nuget/packages}"
+          docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -e NUGET_PACKAGES=/nuget \
+            -v "$GITHUB_WORKSPACE:/src:ro" -v "$packages:/nuget:ro" -v "$RUNNER_TEMP/results:/results" "$TRIVY_IMAGE" \
+            fs --cache-dir /results/cache --scanners license \
+            --format json --output /results/nuget.json /src
+
+      # Allowed: permissive licenses and weak copyleft that a SaaS using unmodified libraries
+      # complies with. Strong and network copyleft (GPL-only, AGPL, SSPL) and unknown or missing
+      # licenses fail. An expression with OR offers a choice, so it passes when one side does.
+      - name: Enforce license policy
+        shell: python3 {0}
+        run: |
+          import json, os, re, sys
+          from pathlib import Path
+
+          ALLOWED = {
+              "0BSD", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "BSD-4-Clause", "BSL-1.0",
+              "CC0-1.0", "CDDL-1.0", "CDDL-1.1", "EPL-1.0", "EPL-2.0", "ISC", "MIT", "MIT-0",
+              "MPL-1.1", "MPL-2.0", "MS-PL", "Unicode-3.0", "Unicode-DFS-2016", "Unlicense",
+              "W3C", "Zlib", "LGPL-2.1-only", "LGPL-2.1-or-later", "LGPL-3.0-only",
+              "LGPL-3.0-or-later", "GPL-2.0-only WITH Classpath-exception-2.0",
+          }
+          # Packages without a machine-readable license, each read and recorded by hand:
+          # "<package id>": "<license and why it is acceptable>".
+          REVIEWED = {
+              "xunit.abstractions": "Apache-2.0 (licenseUrl to the xunit license.txt, no "
+                  "expression in the 2.0.3 nuspec); test-only, never shipped",
+              "SimonAiLabs.Platform.Access": "first-party SIMON AI LABS package from "
+                  "platform-service-api (GitHub Packages); no third-party license applies",
+          }
+
+          def allowed(expression):
+              if expression in ALLOWED:
+                  return True
+              tokens = re.findall(r"\(|\)|[^\s()]+", expression)
+              if not tokens or not {"AND", "OR"} & set(tokens):
+                  return False
+              python = []
+              for token in tokens:
+                  if token in ("(", ")"):
+                      python.append(token)
+                  elif token in ("AND", "OR"):
+                      python.append(token.lower())
+                  else:
+                      python.append(str(token in ALLOWED))
+              return eval(" ".join(python))  # nosemgrep: tokens are only True/False/and/or/parentheses
+
+          results = Path(os.environ["RUNNER_TEMP"]) / "results"
+          work = Path(os.environ["GITHUB_WORKSPACE"])
+          found = {}
+          for result in json.loads((results / "nuget.json").read_text()).get("Results", []):
+              for entry in result.get("Licenses") or []:
+                  found.setdefault((result["Target"], entry["PkgName"]), []).append(entry["Name"])
+
+          rows = []
+          for lock in sorted(work.glob("**/packages.lock.json")):
+              target = lock.relative_to(work).as_posix()
+              packages = {
+                  (name, entry.get("resolved"))
+                  for framework in json.loads(lock.read_text())["dependencies"].values()
+                  for name, entry in framework.items()
+                  if entry.get("type") != "Project"
+              }
+              for name, version in sorted(packages):
+                  licenses = found.get((target, name), [])
+                  if not licenses:
+                      rows.append((f"{name} {version}", REVIEWED.get(name, "(none)"), name in REVIEWED))
+                  else:
+                      rows.append((f"{name} {version}", " | ".join(licenses), any(map(allowed, licenses))))
+
+          unique = sorted(set(rows))
+          if not unique:
+              sys.exit("No locked NuGet package found; the scan saw nothing")
+          failures = [row for row in unique if not row[2]]
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Third-party licenses: {len(unique)} packages, {len(failures)} rejected\n\n")
+              summary.write("| Package | License | Allowed |\n|---|---|---|\n")
+              for package, license, ok in sorted(unique, key=lambda row: row[2]):
+                  summary.write(f"| {package} | {license} | {'yes' if ok else '**no**'} |\n")
+          for package, license, _ in failures:
+              print(f"REJECTED {package} -> {license}")
+          print(f"Licenses: {len(unique)} packages checked, {len(failures)} rejected")
+          sys.exit(1 if failures else 0)
+
+  # The production image as it ships: Ubuntu packages and the published .NET dependencies.
+  image:
+    name: SCA / Trivy production image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build production image
+        env:
+          GITHUB_PACKAGES_USER: ${{ github.repository_owner }}
+          GITHUB_PACKAGES_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          docker build --progress=plain --target final \
+            --secret id=github_packages_token,env=GITHUB_PACKAGES_TOKEN \
+            --build-arg GITHUB_PACKAGES_USER \
+            -t boilerplate-api:sca .
+
+      - name: Scan shipped OS and .NET dependencies
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/results"
+          docker run --rm --user "$(id -u):$(id -g)" --group-add "$(stat -c %g /var/run/docker.sock)" \
+            -e HOME=/tmp -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP/results:/results" "$TRIVY_IMAGE" \
+            image --cache-dir /results/cache --scanners vuln --severity HIGH,CRITICAL --exit-code 1 \
+            --format json --output /results/image.json boilerplate-api:sca
+
+      - name: Summarize findings
+        if: ${{ !cancelled() }}
+        shell: python3 {0}
+        run: |
+          import json, os
+          from pathlib import Path
+          report = json.loads((Path(os.environ["RUNNER_TEMP"]) / "results" / "image.json").read_text())
+          rows = sorted({(r["Target"], v["PkgName"], v.get("InstalledVersion", ""), v["VulnerabilityID"],
+                          v["Severity"], v.get("FixedVersion", "")) for r in report.get("Results", [])
+                         for v in r.get("Vulnerabilities") or []})
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as summary:
+              summary.write(f"### Production image: {len(rows)} HIGH/CRITICAL vulnerabilities\n\n")
+              if rows:
+                  summary.write("| Target | Package | Version | CVE | Severity | Fixed in |\n|---|---|---|---|---|---|\n")
+              for row in rows:
+                  summary.write("| " + " | ".join(row) + " |\n")
+          for row in rows:
+              print(" | ".join(row))
